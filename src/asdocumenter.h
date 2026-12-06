@@ -161,7 +161,8 @@ class asDocumenter
 
 #endif
 
-void PrintAllRegistered(const char *, asDocumenter *, asIScriptEngine *);
+//	False when a file it writes was refused (each one logged at WARNING).
+bool PrintAllRegistered(const char *, asDocumenter *, asIScriptEngine *);
 
 #endif // ASDOCUMENTER_H
 

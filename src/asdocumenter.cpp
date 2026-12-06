@@ -95,8 +95,10 @@ void         asDocumenter::WriteOffset(int typeId, int offset, const char * desc
 
 void asDocumenter::RegisterSubtype(int typeId, int subtypeId)
 {
-	if(GetParentType(typeId))
-			throw -1;
+	//	Only the engine's own registration code calls this. A subtype never takes subtypes of
+	//	its own: GetParentType answers a single level, so a nested one would print under the
+	//	wrong parent.
+	assert(GetParentType(typeId) == 0);
 
 	m_subTypes.push_back({typeId, subtypeId});
 }

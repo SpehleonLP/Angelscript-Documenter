@@ -5,7 +5,8 @@
 
 #include <angelscript.h>
 #include <../source/as_objecttype.h>
-#include <system_error>
+#include <loguru.hpp>
+#include <cerrno>
 #include <cstring>
 #include <vector>
 #include <algorithm>
@@ -1029,46 +1030,57 @@ static void PrintTypeInfo(std::ofstream & file, asDocumenter * doc, asIScriptEng
 }
 
 
-static void PrintTypeInfo(std::ofstream & _sidebar, const char * filepath,  asDocumenter * doc, asIScriptEngine * engine, asITypeInfo * info)
+//	Every page is a file we write: a refused open or write is a WARNING naming the file, and
+//	false, so the caller can tell its run left the wiki incomplete.
+static bool PrintTypeInfo(std::ofstream & _sidebar, const char * filepath,  asDocumenter * doc, asIScriptEngine * engine, asITypeInfo * info)
 {
 	if(doc->GetParentType(info->GetTypeId()))
-		return;
+		return true;
 
 	std::string section_name = GetTypeName(info);
 	std::string file_name    = GetTypeName(info, true);
+	std::string const path   = filepath + file_name + ".md";
 
-	std::ofstream file(filepath + file_name + ".md");
+	std::ofstream file(path);
 
 	if (!file.is_open())
 	{
-		throw std::system_error(errno,  std::system_category(), filepath + file_name + ".md");
+		LOG_F(WARNING, "asdoc: cannot create '%s': %s", path.c_str(), strerror(errno));
+		return false;
 	}
 
 	_sidebar << "[" << section_name << "](" << file_name << ")\n\n\n";
 
-	file.exceptions ( std::ifstream::failbit | std::ifstream::badbit );
-
 	PrintTypeInfo(file, doc, engine, info);
 
 	file.close();
+
+	if(file.fail())
+	{
+		LOG_F(WARNING, "asdoc: writing '%s' failed", path.c_str());
+		return false;
+	}
+
+	return true;
 }
 
+//	A refused open leaves `r` closed, so writes to it are dropped; the caller checks it.
 void OpenFile(std::ofstream & r, std::ofstream & _sidebar, const char * filepath, const char * nameSpace)
 {
 	if(r.is_open())	return;
 
 	std::string file_name    = EscapeUnderscores(nameSpace);
+	std::string const path   = filepath + file_name + ".md";
 
-	std::ofstream file(filepath + file_name + ".md");
+	std::ofstream file(path);
 
 	if (!file.is_open())
 	{
-		throw std::system_error(errno,  std::system_category(), filepath + file_name + ".md");
+		LOG_F(WARNING, "asdoc: cannot create '%s': %s", path.c_str(), strerror(errno));
+		return;
 	}
 
 	_sidebar << "### [" << nameSpace << "](" << file_name << ")\n\n\n";
-
-	file.exceptions ( std::ifstream::failbit | std::ifstream::badbit );
 
 	r = std::move(file);
 }
@@ -1198,19 +1210,27 @@ static bool PrintNamespace(std::ofstream & _sidebar, const char * filepath, asDo
 		}
 	}
 
+	//	The namespace page reports its own failed write; the return still says whether one was begun.
+	if(file.is_open() && file.flush().fail())
+	{
+		LOG_F(WARNING, "asdoc: writing the page for namespace '%s' failed", NameSpace);
+	}
+
 	return file.is_open();
 }
 
-static void PrintGlobals(std::ofstream & _sidebar, const char * filepath, asDocumenter * doc,  asIScriptEngine * engine)
+static bool PrintGlobals(std::ofstream & _sidebar, const char * filepath, asDocumenter * doc,  asIScriptEngine * engine)
 {
-	std::ofstream file(std::string(filepath) + "Globals.md");
+	std::string const path = std::string(filepath) + "Globals.md";
+	std::ofstream file(path);
 
 	if (!file.is_open())
 	{
-		throw std::system_error(errno,  std::system_category(), std::string(filepath) + "Globals.md");
+		LOG_F(WARNING, "asdoc: cannot create '%s': %s", path.c_str(), strerror(errno));
+		return false;
 	}
 
-	file.exceptions ( std::ifstream::failbit | std::ifstream::badbit );
+	bool pagesOk = true;
 
 	asUINT N;
 
@@ -1289,15 +1309,26 @@ static void PrintGlobals(std::ofstream & _sidebar, const char * filepath, asDocu
 			if(!doc->GetParentType(typeInfo->GetTypeId())
 			&& doc->IsSpecialNamespace(typeInfo->GetNamespace()))
 			{
-				PrintTypeInfo(file, filepath, doc, engine, typeInfo);
+				pagesOk &= PrintTypeInfo(file, filepath, doc, engine, typeInfo);
 			}
 		}
 	}
 
+	file.close();
+
+	if(file.fail())
+	{
+		LOG_F(WARNING, "asdoc: writing '%s' failed", path.c_str());
+		return false;
+	}
+
+	return pagesOk;
 }
 
-void WriteModule(std::vector<std::pair<const char *, asITypeInfo*>> && obj_types, std::ofstream & file, const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
+bool WriteModule(std::vector<std::pair<const char *, asITypeInfo*>> && obj_types, std::ofstream & file, const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
 {
+	bool ok = true;
+
 	std::sort(obj_types.begin(), obj_types.end(), [](std::pair<const char*, asITypeInfo*> const& A, std::pair<const char*, asITypeInfo*> const& B)
 	{
 		return strcmp(A.first, B.first) < 0;
@@ -1306,21 +1337,25 @@ void WriteModule(std::vector<std::pair<const char *, asITypeInfo*>> && obj_types
 
 	for(auto p : obj_types)
 	{
-		PrintTypeInfo(file, filepath, doc, engine, p.second);
+		ok &= PrintTypeInfo(file, filepath, doc, engine, p.second);
 	}
+
+	return ok;
 }
 
 
-void PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
+bool PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
 {
-	std::ofstream file(std::string(filepath) + "_sidebar.md");
+	std::string const path = std::string(filepath) + "_sidebar.md";
+	std::ofstream file(path);
 
 	if (!file.is_open())
 	{
-		throw std::system_error(errno,  std::system_category(), std::string(filepath) + "_sidebar.md");
+		LOG_F(WARNING, "asdoc: cannot create '%s': %s", path.c_str(), strerror(errno));
+		return false;
 	}
 
-	file.exceptions ( std::ifstream::failbit | std::ifstream::badbit );
+	bool pagesOk = true;
 
 	auto modules = doc->GetModules();
 
@@ -1342,7 +1377,7 @@ void PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngi
 			file << "### " << c << "\n";
 		}
 
-		WriteModule(std::move(obj_types), file, filepath, doc, engine);
+		pagesOk &= WriteModule(std::move(obj_types), file, filepath, doc, engine);
 	}
 
 	std::vector<std::pair<const char *, asITypeInfo*>> obj_types;
@@ -1361,14 +1396,22 @@ void PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngi
 
 	file << "### No _module.\n";
 
-	WriteModule(std::move(obj_types), file, filepath, doc, engine);
+	pagesOk &= WriteModule(std::move(obj_types), file, filepath, doc, engine);
 
 //	file << "# [Globals](Globals)\n";
 
-	PrintGlobals(file, filepath, doc, engine);
+	pagesOk &= PrintGlobals(file, filepath, doc, engine);
 
 	file.close();
-};
+
+	if(file.fail())
+	{
+		LOG_F(WARNING, "asdoc: writing '%s' failed", path.c_str());
+		return false;
+	}
+
+	return pagesOk;
+}
 
 
 

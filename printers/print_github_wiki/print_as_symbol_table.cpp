@@ -4,13 +4,14 @@
 
 #if AS_PRINTABLE == 0
 
-void PrintAllRegistered(const char *, asDocumenter *, asIScriptEngine *) {};
+bool PrintAllRegistered(const char *, asDocumenter *, asIScriptEngine *) { return false; }
 
 #elif AS_PRINTABLE == 1
 
 #include <angelscript.h>
 #include <../source/as_objecttype.h>
-#include <system_error>
+#include <loguru.hpp>
+#include <cerrno>
 #include <cstring>
 #include <vector>
 #include <algorithm>
@@ -841,16 +842,17 @@ void WriteModule(std::vector<std::pair<const char *, asITypeInfo*>> && obj_types
 }
 
 
-void PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
+//	The symbol table is a file we write: a refused open or write is a WARNING naming it, and false.
+bool PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngine * engine)
 {
-	std::ofstream file(std::string(filepath) + "symbol_table.as");
+	std::string const path = std::string(filepath) + "symbol_table.as";
+	std::ofstream file(path);
 
 	if (!file.is_open())
 	{
-		throw std::system_error(errno,  std::system_category(), std::string(filepath) + "symbol_table.as");
+		LOG_F(WARNING, "asdoc: cannot create '%s': %s", path.c_str(), strerror(errno));
+		return false;
 	}
-
-	file.exceptions ( std::ifstream::failbit | std::ifstream::badbit );
 
 	file.imbue(std::locale("C"));
 
@@ -900,7 +902,15 @@ void PrintAllRegistered(const char * filepath, asDocumenter * doc, asIScriptEngi
 	PrintGlobals(file, doc, engine);
 
 	file.close();
-};
+
+	if(file.fail())
+	{
+		LOG_F(WARNING, "asdoc: writing '%s' failed", path.c_str());
+		return false;
+	}
+
+	return true;
+}
 
 
 
