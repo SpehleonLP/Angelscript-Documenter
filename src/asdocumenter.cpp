@@ -226,9 +226,12 @@ bool asDocumenter::IsSpecialNamespace(const char * c) const
 
 int asDocumenter::insensitiveStrncmpAscii(const char * a, const char * b, int length)
 {
+	//	tolower is undefined for a negative char, so a high byte goes through an unsigned char. This
+	//	standalone repo cannot include the engine's FoldAsciiChar, which this mirrors.
+	auto fold = [](char c) { return tolower((unsigned char)c); };
 	auto p = a;
-	for(; *a != '\0' && *b != '\0' && tolower(*a) == tolower(*b) && a-p < length; ++a, ++b) {}
-	return (a-p) < length? (tolower(*a) - tolower(*b)) : 0;
+	for(; *a != '\0' && *b != '\0' && fold(*a) == fold(*b) && a-p < length; ++a, ++b) {}
+	return (a-p) < length? (fold(*a) - fold(*b)) : 0;
 }
 
 #endif
